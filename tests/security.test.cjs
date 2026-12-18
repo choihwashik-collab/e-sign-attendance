@@ -116,10 +116,29 @@ test('meeting type and manually arranged roster survive a server round trip',()=
   assert.equal(actual.sessions[0].eventType,'회의');assert.deepEqual(actual.attendees.map(p=>p.name),['하위원장','가위원']);
   b.sessions[0].eventType='invalid';assert.equal(s.request({action:'initBundle',bundle:b,expectedRevision:saved.bundle.revision,adminKey:KEY}).success,false);
 });
-test('meeting saves are blocked before writing to an old server',async()=>{
-  const c=client(),b=bundle();b.sessions[0].eventType='회의';c.gas.apiVersion=14;
-  c.gas._post=()=>{throw Error('must not write');};
-  await assert.rejects(()=>c.gas.syncBundle(b),/15버전/);
+test('legacy server keeps meetings through creation, public reads, edits and type changes',async()=>{
+  const c=client(),b=bundle();b.sessions[0].eventType='회의';
+  c.gas.setScriptUrl('https://script.google.com/macros/s/test/exec');
+  let stored;
+  c.context.fetch=async(url,options)=>{
+    const p=JSON.parse(options.body);
+    if(p.action==='login')return {ok:true,json:async()=>({success:true,apiVersion:14,bundles:stored?[clone(stored)]:[]})};
+    stored=p.bundle;
+    stored.sessions.forEach(s=>delete s.eventType);
+    return {ok:true,json:async()=>({success:true,bundle:clone(stored)})};
+  };
+  await c.gas.login(KEY);
+  let saved=(await c.gas.syncBundle(b)).bundle;
+  assert.equal(saved.sessions[0].eventType,'회의');assert.equal(b.sessions[0].title,'연수');
+  saved.sessions[0].title='수정 회의';await c.gas.syncBundle(saved,true);
+  c.gas.logout();c.gas._jsonpRequest=async()=>({success:true,bundle:clone(stored)});
+  const view=await c.gas.fetchBundle(b.id);
+  assert.equal(view.sessions[0].eventType,'회의');assert.equal(view.sessions[0].title,'수정 회의');
+  saved=(await c.gas.login(KEY)).bundles[0];saved.sessions[0].eventType='연수';
+  assert.equal((await c.gas.syncBundle(saved,true)).bundle.sessions[0].eventType,'연수');
+  assert.equal(stored.sessions[0].title,'수정 회의');
+  c.gas.apiVersion=15;saved.sessions[0].eventType='회의';
+  await c.gas.syncBundle(saved,true);assert.equal(stored.sessions[0].title,'수정 회의');
 });
 test('uploaded roster opens an editable draft without writing or changing current attendance',async()=>{
   const c=client();vm.runInContext(source('js/roster-manager.js'),c.context);

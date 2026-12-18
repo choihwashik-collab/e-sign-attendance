@@ -197,8 +197,10 @@ const App = {
     this.switchView('home');this.message('묶음을 삭제했습니다. 앱 내 복구 기능은 없으며 백업이 필요합니다.');
   },
   async addSessionToBundle(id,title,date,eventType='연수') {
-    const sid='sess_'+GasSync.randomHex(16);AppState.selectedSettingsSessionId=sid;
+    const sid='sess_'+GasSync.randomHex(16);
     await this.editBundle(b=>b.sessions.push({id:sid,title,date,eventType,...this.defaultSessionFields()}));
+    AppState.selectedSettingsSessionId=sid;
+    this.renderBundleSessionsInSettings();
     this.updateHeaderInfo();
   },
   async removeSessionFromBundle(id,sid) {
@@ -917,7 +919,8 @@ const App = {
       if(!title||!date)throw new Error('제목과 날짜를 입력하세요.');
       await this.addSessionToBundle(AppState.currentBundle?.id,title,date,document.getElementById('input-new-session-type').value);document.getElementById('input-new-session-title').value='';
     });
-    document.getElementById('form-session-info').addEventListener('input',()=>{
+    document.getElementById('form-session-info').addEventListener('input',e=>{
+      if(e.target.id.startsWith('input-new-session-'))return;
       this.settingsDirty=true;
       document.getElementById('approval-stages-container').classList.toggle('hidden',!document.getElementById('check-show-approval').checked);
     });

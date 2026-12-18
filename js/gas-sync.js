@@ -47,7 +47,7 @@ const GasSync = {
     // Read-only requests can be retried safely; never retry a write automatically.
     for(let attempt=0;attempt<2;attempt++){
       const r=await this._jsonpRequest(this.getScriptUrl(),params,20000);
-      if(r) {if(!r.success)throw new Error(r.message||'연수를 조회하지 못했습니다.');return r;}
+      if(r) {if(!r.success)throw new Error(r.message||'연수를 조회하지 못했습니다.');return this.decodeSessions(r);}
     }
     throw new Error('서버 응답을 받지 못했습니다. Wi-Fi 또는 모바일 데이터 연결을 확인한 뒤 다시 시도해 주세요.');
   },
@@ -56,10 +56,30 @@ const GasSync = {
     if(!this.adminKey&&!this.participant)return (await this.publicRead({action:'getPublicBundle',bundleId})).bundle;
     return (await this._post({action:'getBundle',bundleId})).bundle;
   },
+  // v13/14 keep only id, title and date in public views. The invisible
+  // separator distinguishes our marker from ordinary titles like "[회의] ...".
+  meetingPrefix:'[회의]\u2063',
+  decodeSessions(result) {
+    for(const group of [result.bundle,...(result.bundles||[]),...(result.overview||[])]) {
+      for(const session of group?.sessions||[]) {
+        if(session.title?.startsWith(this.meetingPrefix)){
+          session.title=session.title.slice(this.meetingPrefix.length);
+          session.eventType='회의';
+        }else if(!session.eventType)session.eventType='연수';
+      }
+    }
+    return result;
+  },
   async syncBundle(bundle,metadataOnly=false) {
-    if(bundle.sessions?.some(s=>s.eventType==='회의')&&!(this.apiVersion>=15))throw new Error('회의 구분 저장에는 새 Code.gs(15버전)가 필요합니다. Apps Script에서 코드를 교체하고 새 버전으로 배포한 뒤 다시 로그인하세요.');
     // Existing attendance is authoritative on the server. Do not re-upload PNGs on edits.
-    const wire=Number.isInteger(bundle.revision)?{...bundle,attendees:bundle.attendees.map(a=>({...a,signatureData:null,isSigned:false}))}:bundle;
+    const wire=Number.isInteger(bundle.revision)?{...bundle,attendees:bundle.attendees.map(a=>({...a,signatureData:null,isSigned:false}))}:{...bundle};
+    if(this.apiVersion<15)wire.sessions=bundle.sessions.map(s=>{
+      if(s.eventType!=='회의')return s;
+      if(!s.title?.trim())throw new Error('회의명을 입력하세요.');
+      const title=this.meetingPrefix+s.title;
+      if(title.length>200)throw new Error('회의명은 195자 이내로 입력해 주세요.');
+      return {...s,title};
+    });
     return this._post({action:'initBundle',bundle:wire,metadataOnly,expectedRevision:bundle.revision});
   },
   async submitAttendee(bundle, attendee) {
@@ -101,7 +121,7 @@ const GasSync = {
       }
       if(typeof direct?.success==='boolean') {
         if(!direct.success)throw new Error(direct.message||'서버 처리 실패');
-        return direct;
+        return this.decodeSessions(direct);
       }
       const deadline=Date.now()+45000;
       let receipt;
@@ -120,7 +140,7 @@ const GasSync = {
       }
       const result=JSON.parse(parts.join(''));
       if(!result.success) throw new Error(result.message || '서버 처리 실패');
-      return result;
+      return this.decodeSessions(result);
     } finally { clearTimeout(timer); }
   },
   _jsonpRequest(baseUrl, params, timeoutMs = 20000) {
